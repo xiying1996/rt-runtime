@@ -40,8 +40,23 @@ Apple M2 Pro, 12 cores, clang 21, Release build. 500 Hz control loop:
 Rewriting Python in C++ barely helps (408 µs → 675 µs, i.e. worse). Raising
 the thread to real-time scheduling gives three orders of magnitude.
 
-Lock-free SPSC ring: **68–77 M msg/s** (13–15 ns/msg with a 64-byte payload),
-verified race-free under TSan, 2 M messages with zero loss and zero reordering.
+### Same benchmark on Linux (GitHub Actions, ubuntu-latest)
+
+The interesting part here is the last row: the CI container **does not grant
+`SCHED_FIFO`** (`rt_prio: not-permitted`), yet the hybrid sleep+spin loop still
+lands at 48 ns p50 — a **1269×** improvement over the naive loop. You do not
+need a real-time kernel to benefit from this; the scheduling discipline carries
+most of the gain on its own.
+
+| Tick method | p50 | p99 | max | RT priority |
+|---|---|---|---|---|
+| C++ `sleep_until` (naive) | 60.9 µs | 65.7 µs | 222.7 µs | granted |
+| C++ hybrid sleep + spin | **0.05 µs** | **0.07 µs** | 6.9 µs | granted |
+| C++ hybrid sleep + spin + RT | **0.048 µs** | **0.066 µs** | 1.8 µs | **denied** |
+
+Lock-free SPSC ring: **68–77 M msg/s** on M2 Pro (13–15 ns/msg with a 64-byte
+payload), **16.8 M msg/s** on a shared GitHub runner (59.7 ns/msg), verified
+race-free under TSan, 2 M messages with zero loss and zero reordering.
 
 Full measurements, the action-chunking trade-off table (how observation
 staleness grows with chunk length H), and every design decision with its
