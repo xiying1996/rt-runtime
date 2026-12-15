@@ -1,10 +1,54 @@
 # rt-runtime
 
-**具身策略的实时运行时。** 把 VLA 策略从 Python notebook 变成机器人上稳定跑的控制环。
+[![bench](https://github.com/xiying1996/rt-runtime/actions/workflows/bench.yml/badge.svg)](https://github.com/xiying1996/rt-runtime/actions/workflows/bench.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-> 状态：M0/M1 完成（SPSC 队列、控制环框架、异步推理仿真）。实机接入见 roadmap。
+**Real-time runtime for embodied policies.** Gets a VLA policy out of a Python
+notebook and into a deterministic control loop on the robot.
+
+> Status: M0/M1 done (SPSC queue, control-loop skeleton, async-inference
+> simulation). Hardware integration is on the roadmap.
 
 ---
+
+## The problem this solves
+
+The model layer of embodied AI is already well served by open source —
+[LeRobot](https://github.com/huggingface/lerobot),
+[OpenPI](https://github.com/Physical-Intelligence/openpi), π0/π0.5 weights are
+all available. What blocks deployment is not the model, it is **putting that
+model inside a deterministic control loop**:
+
+| Problem | Typical Python stack | What this does |
+|---|---|---|
+| Control-loop jitter | `time.sleep` is at the scheduler's mercy; p99 in the ms range | hybrid sleep + spin + RT priority |
+| Inter-thread transport | GIL serialisation / DDS serialisation copies | lock-free SPSC ring, zero copy |
+| Inference blocks control | synchronous call; one 30 ms forward pass drops 3 cycles | action chunking, async inference |
+| Memory | GC pauses anywhere, including the control path | pre-allocated, no malloc on the control path |
+
+### Headline numbers
+
+Apple M2 Pro, 12 cores, clang 21, Release build. 500 Hz control loop:
+
+| Tick method | p50 | p99 | max |
+|---|---|---|---|
+| Python `time.sleep` | 408 µs | 3648 µs | 6501 µs |
+| C++ `sleep_until` (textbook) | 675 µs | 997 µs | 1116 µs |
+| **C++ hybrid sleep + spin + RT priority** | **0.0 µs** | **0.2 µs** | **40 µs** |
+
+**The takeaway: jitter comes from scheduling, not from the language.**
+Rewriting Python in C++ barely helps (408 µs → 675 µs, i.e. worse). Raising
+the thread to real-time scheduling gives three orders of magnitude.
+
+Lock-free SPSC ring: **68–77 M msg/s** (13–15 ns/msg with a 64-byte payload),
+verified race-free under TSan, 2 M messages with zero loss and zero reordering.
+
+Full measurements, the action-chunking trade-off table (how observation
+staleness grows with chunk length H), and every design decision with its
+reasoning are in the Chinese sections below.
+
+<details>
+<summary>中文正文（点击展开）</summary>
 
 ## 为什么需要这个
 
@@ -167,3 +211,5 @@ test/
 ## License
 
 MIT
+
+</details>
