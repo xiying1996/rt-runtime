@@ -1,0 +1,57 @@
+name: bench
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  benchmark:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Correctness tests
+        working-directory: build
+        run: ctest --output-on-failure
+
+      - name: Run benchmarks
+        run: |
+          ./build/bench_ring --json | tee bench-${{ runner.os }}.jsonl
+          ./build/bench_async --json | tee -a bench-${{ runner.os }}.jsonl
+
+      - name: Python control loop baseline
+        run: python3 python/python_loop_jitter.py | tee python-${{ runner.os }}.txt
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ runner.os }}
+          path: |
+            bench-${{ runner.os }}.jsonl
+            python-${{ runner.os }}.txt
+
+      # 把关键指标贴到 PR 评论里 —— 让别人一眼看到数字，而不是去下载 artifact
+      - name: Summarize
+        run: |
+          echo "## Benchmark (${{ runner.os }})" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          cat bench-${{ runner.os }}.jsonl >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
